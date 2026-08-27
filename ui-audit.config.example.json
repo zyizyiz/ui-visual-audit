@@ -1,0 +1,31 @@
+{
+  "reference": "design/home.png",
+  "target": {
+    "name": "android-pixel-7-home",
+    "adapter": "android-adb",
+    "deviceId": "emulator-5554",
+    "timeoutMs": 30000
+  },
+  "compare": {
+    "mode": "strict",
+    "threshold": 0,
+    "pixelThreshold": 0,
+    "includeAA": true,
+    "masks": [
+      { "x": 0, "y": 0, "width": 1080, "height": 96, "reason": "status bar clock/battery" }
+    ]
+  },
+  "baseline": {
+    "deviceModel": "Pixel 7",
+    "osVersion": "Android 14",
+    "viewport": { "width": 1080, "height": 2400 },
+    "devicePixelRatio": 3,
+    "appState": "home populated with deterministic fixture data",
+    "locale": "zh-CN",
+    "colorScheme": "light",
+    "animationState": "disabled",
+    "networkState": "mocked"
+  },
+  "artifactsDir": ".ui-audit/runs",
+  "maxIterations": 8
+}

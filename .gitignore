@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.ui-audit/
+ui-audit.config.json
+*.log
+.DS_Store

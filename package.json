@@ -1,0 +1,58 @@
+{
+  "name": "ui-visual-audit",
+  "version": "0.1.0",
+  "private": true,
+  "keywords": [
+    "codex",
+    "claude-code",
+    "pi-package",
+    "pi-extension",
+    "ui-audit",
+    "visual-regression"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "description": "Agent-neutral CLI and Pi extension for pixel-accurate UI screenshot auditing and repair.",
+  "bin": {
+    "ui-visual-audit": "./bin/ui-visual-audit.mjs",
+    "uiva": "./bin/ui-visual-audit.mjs"
+  },
+  "dependencies": {
+    "pixelmatch": "^7.0.0",
+    "pngjs": "^7.0.0",
+    "tsx": "^4.19.0",
+    "typebox": "^1.3.7",
+    "utif": "^3.1.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "0.84.3",
+    "@types/node": "^22.0.0",
+    "@types/pngjs": "^6.0.5",
+    "@types/utif": "^3.0.6",
+    "typescript": "^5.7.0"
+  },
+  "scripts": {
+    "test": "tsx --test test/**/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  },
+  "files": [
+    "bin",
+    "src",
+    "skills",
+    ".agents/skills",
+    ".claude/skills",
+    "README.md",
+    "ui-audit.config.example.json",
+    "package.json"
+  ]
+}

@@ -1,0 +1,104 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { access, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { PNG } from "pngjs";
+import UTIF from "utif";
+import { buildAdapterCommand, captureTarget, tiffToPng } from "../src/capture.ts";
+
+function pngBytes(): Buffer {
+  const image = new PNG({ width: 1, height: 1 });
+  image.data.set([12, 34, 56, 255]);
+  return PNG.sync.write(image);
+}
+
+test("builds the android adb command with a device id", () => {
+  assert.deepEqual(
+    buildAdapterCommand({ name: "x", adapter: "android-adb", deviceId: "emulator-5554" }),
+    { command: "adb", args: ["-s", "emulator-5554", "exec-out", "screencap", "-p"] },
+  );
+});
+
+test("builds the ios idevicescreenshot command with a file prefix", () => {
+  assert.deepEqual(
+    buildAdapterCommand({ name: "x", adapter: "ios-idevice", deviceId: "abc123" }, "/tmp/capture"),
+    { command: "idevicescreenshot", args: ["-u", "abc123", "/tmp/capture"] },
+  );
+});
+
+test("builds a generic command from config", () => {
+  assert.deepEqual(
+    buildAdapterCommand({
+      name: "x",
+      adapter: "generic",
+      command: "capture",
+      args: ["--device", "one"],
+    }),
+    { command: "capture", args: ["--device", "one"] },
+  );
+});
+
+test("captures stdout through argv without shell interpolation", async () => {
+  const calls: Array<{ command: string; args: string[] }> = [];
+  const output = await captureTarget(
+    { name: "generic", adapter: "generic", command: "capture", args: ["--device", "one"] },
+    async (command, args) => {
+      calls.push({ command, args });
+      return { stdout: Buffer.from("png-bytes"), stderr: "", code: 0 };
+    },
+  );
+  assert.deepEqual(calls, [{ command: "capture", args: ["--device", "one"] }]);
+  assert.deepEqual(output, Buffer.from("png-bytes"));
+});
+
+test("rejects a non-zero capture exit", async () => {
+  await assert.rejects(
+    captureTarget(
+      { name: "generic", adapter: "generic", command: "capture" },
+      async () => ({ stdout: Buffer.alloc(0), stderr: "boom", code: 1 }),
+    ),
+    /exited 1/,
+  );
+});
+
+test("rejects empty capture output", async () => {
+  await assert.rejects(
+    captureTarget(
+      { name: "generic", adapter: "generic", command: "capture" },
+      async () => ({ stdout: Buffer.alloc(0), stderr: "", code: 0 }),
+    ),
+    /no output/,
+  );
+});
+
+test("reads an iOS PNG file and removes its temporary directory", async () => {
+  let prefix = "";
+  const output = await captureTarget(
+    { name: "ios", adapter: "ios-idevice", deviceId: "abc123" },
+    async (_command, args) => {
+      prefix = args.at(-1) ?? "";
+      await writeFile(`${prefix}.png`, pngBytes());
+      return { stdout: Buffer.alloc(0), stderr: "", code: 0 };
+    },
+  );
+
+  assert.deepEqual(output, pngBytes());
+  await assert.rejects(access(dirname(prefix)));
+});
+
+test("converts TIFF screenshots to PNG", () => {
+  const rgba = new Uint8Array([12, 34, 56, 255]);
+  const tiff = Buffer.from(UTIF.encodeImage(rgba, 1, 1));
+  const png = PNG.sync.read(tiffToPng(tiff));
+  assert.deepEqual([...png.data], [...rgba]);
+});
+
+test("rejects an iOS capture that writes no image file", async () => {
+  await assert.rejects(
+    captureTarget(
+      { name: "ios", adapter: "ios-idevice" },
+      async () => ({ stdout: Buffer.alloc(0), stderr: "", code: 0 }),
+    ),
+    /no PNG or TIFF file/,
+  );
+});
