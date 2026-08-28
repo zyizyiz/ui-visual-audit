@@ -26,6 +26,19 @@
     "animationState": "disabled",
     "networkState": "mocked"
   },
+  "screens": [
+    { "name": "home", "reference": "design/home.png" },
+    {
+      "name": "profile",
+      "reference": "design/profile.png",
+      "navigate": [
+        { "type": "tap", "x": 540, "y": 1800 }
+      ],
+      "regionsOfInterest": [
+        { "x": 0, "y": 200, "width": 1080, "height": 600, "reason": "profile card" }
+      ]
+    }
+  ],
   "artifactsDir": ".ui-audit/runs",
   "maxIterations": 8
 }

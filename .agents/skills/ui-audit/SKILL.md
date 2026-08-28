@@ -16,6 +16,21 @@ state, and other configured baseline values.
    `maxIterations`. Exit code `0` passes; exit code `2` is an environment,
    configuration, capture, or dimension failure that must be resolved first.
 
+## Design reference attachments
+
+When the user supplies a Figma-exported PNG in the conversation, save the
+attachment into the target project or pass its existing local path to:
+
+```bash
+uiva reference --source /path/to/figma-export.png --screen SCREEN_NAME --json
+```
+
+Omit `--screen` for the single-screen reference. The command validates the PNG
+against the configured baseline viewport, stores a content-addressed copy under
+`design/ui-audit/`, and updates `ui-audit.config.json`. Then run `uiva flow
+--json` or `uiva compare --json` and inspect the produced artifacts before
+editing.
+
 Do not modify audit artifacts, reference images, strict thresholds, dimensions,
 or masks to force a pass. A mask is an explicit user-approved exception, not a
 way to suppress a design difference. Never claim pixel-perfect completion

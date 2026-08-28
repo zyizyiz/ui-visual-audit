@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { AdapterKind, AuditConfig, CompareConfig, TargetConfig } from "./types.ts";
+import type { AdapterKind, AuditConfig, CompareConfig, NavigateStep, RegionOfInterest, ScreenConfig, TargetConfig } from "./types.ts";
 
 const ADAPTERS = new Set<AdapterKind>(["generic", "android-adb", "ios-idevice"]);
 type RawAuditConfig = Omit<Partial<AuditConfig>, "compare"> & {
@@ -27,7 +27,9 @@ export function normalizeConfig(raw: RawAuditConfig | undefined): AuditConfig {
       pixelThreshold: compare.pixelThreshold ?? 0,
       includeAA: compare.includeAA ?? true,
       masks: Array.isArray(compare.masks) ? compare.masks : [],
+      regionsOfInterest: Array.isArray(compare.regionsOfInterest) ? compare.regionsOfInterest : undefined,
     },
+    screens: raw?.screens,
     artifactsDir: raw?.artifactsDir ?? ".ui-audit/runs",
     maxIterations: raw?.maxIterations ?? 8,
   };
@@ -36,6 +38,105 @@ export function normalizeConfig(raw: RawAuditConfig | undefined): AuditConfig {
 function validateRatio(label: string, value: unknown): void {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
     throw new Error(`ui-audit: ${label} must be a finite number in [0, 1]`);
+  }
+}
+
+function validateRect(label: string, rect: unknown): void {
+  const r = rect as Partial<RegionOfInterest>;
+  if (!r || typeof r !== "object") {
+    throw new Error(`ui-audit: ${label} must be an object`);
+  }
+  if (
+    !Number.isFinite(r.x) ||
+    !Number.isFinite(r.y) ||
+    !Number.isFinite(r.width) ||
+    !Number.isFinite(r.height)
+  ) {
+    throw new Error(`ui-audit: ${label} must have finite x/y/width/height numbers`);
+  }
+  if ((r.width as number) <= 0 || (r.height as number) <= 0) {
+    throw new Error(`ui-audit: ${label} width/height must be positive`);
+  }
+}
+
+function validateNavigateStep(label: string, step: unknown): void {
+  const s = step as Partial<NavigateStep> & { args?: unknown; command?: unknown };
+  if (!s || typeof s !== "object") throw new Error(`ui-audit: ${label} must be an object`);
+  switch (s.type) {
+    case "tap":
+      if (!Number.isFinite(s.x) || !Number.isFinite(s.y)) {
+        throw new Error(`ui-audit: ${label} tap requires finite x/y numbers`);
+      }
+      return;
+    case "swipe":
+      if (
+        !Number.isFinite(s.x1) ||
+        !Number.isFinite(s.y1) ||
+        !Number.isFinite(s.x2) ||
+        !Number.isFinite(s.y2)
+      ) {
+        throw new Error(`ui-audit: ${label} swipe requires finite x1/y1/x2/y2 numbers`);
+      }
+      if (s.durationMs !== undefined && (!Number.isInteger(s.durationMs) || (s.durationMs as number) <= 0)) {
+        throw new Error(`ui-audit: ${label} swipe durationMs must be a positive integer`);
+      }
+      return;
+    case "key":
+      if (
+        !(typeof s.key === "number" && Number.isInteger(s.key)) &&
+        !["back", "home", "enter"].includes(s.key as string)
+      ) {
+        throw new Error(`ui-audit: ${label} key must be an integer keycode or back/home/enter`);
+      }
+      return;
+    case "text":
+      if (typeof s.value !== "string" || s.value === "") {
+        throw new Error(`ui-audit: ${label} text requires a non-empty value`);
+      }
+      return;
+    case "command":
+      if (typeof s.command !== "string" || s.command.trim() === "") {
+        throw new Error(`ui-audit: ${label} command requires a non-empty command`);
+      }
+      if (s.args !== undefined && (!Array.isArray(s.args) || s.args.some((arg) => typeof arg !== "string"))) {
+        throw new Error(`ui-audit: ${label} command args must be an array of strings`);
+      }
+      return;
+    default:
+      throw new Error(`ui-audit: ${label} has unsupported type "${String(s.type)}"`);
+  }
+}
+
+function validateScreen(screen: ScreenConfig, index: number): void {
+  const label = `config.screens[${index}]`;
+  if (!screen || typeof screen !== "object") {
+    throw new Error(`ui-audit: ${label} must be an object`);
+  }
+  if (typeof screen.name !== "string" || screen.name.trim() === "") {
+    throw new Error(`ui-audit: ${label}.name must be a non-empty string`);
+  }
+  if (typeof screen.reference !== "string" || screen.reference.trim() === "") {
+    throw new Error(`ui-audit: ${label}.reference must be a non-empty path string`);
+  }
+  if (screen.navigate !== undefined) {
+    if (!Array.isArray(screen.navigate)) {
+      throw new Error(`ui-audit: ${label}.navigate must be an array`);
+    }
+    screen.navigate.forEach((step, stepIndex) => validateNavigateStep(`${label}.navigate[${stepIndex}]`, step));
+  }
+  if (screen.regionsOfInterest !== undefined) {
+    if (!Array.isArray(screen.regionsOfInterest)) {
+      throw new Error(`ui-audit: ${label}.regionsOfInterest must be an array`);
+    }
+    screen.regionsOfInterest.forEach((region, regionIndex) =>
+      validateRect(`${label}.regionsOfInterest[${regionIndex}]`, region),
+    );
+  }
+  if (screen.masks !== undefined) {
+    if (!Array.isArray(screen.masks)) {
+      throw new Error(`ui-audit: ${label}.masks must be an array`);
+    }
+    screen.masks.forEach((mask, maskIndex) => validateRect(`${label}.masks[${maskIndex}]`, mask));
   }
 }
 
@@ -83,17 +184,21 @@ export function validateConfig(config: AuditConfig, _cwd?: string): void {
     throw new Error("ui-audit: config.compare.masks must be an array");
   }
   for (const [i, mask] of config.compare.masks.entries()) {
-    if (
-      !Number.isFinite(mask.x) ||
-      !Number.isFinite(mask.y) ||
-      !Number.isFinite(mask.width) ||
-      !Number.isFinite(mask.height)
-    ) {
-      throw new Error(`ui-audit: mask[${i}] must have finite x/y/width/height numbers`);
+    validateRect(`config.compare.masks[${i}]`, mask);
+  }
+  if (config.compare.regionsOfInterest !== undefined) {
+    if (!Array.isArray(config.compare.regionsOfInterest)) {
+      throw new Error("ui-audit: config.compare.regionsOfInterest must be an array");
     }
-    if (mask.width <= 0 || mask.height <= 0) {
-      throw new Error(`ui-audit: mask[${i}] width/height must be positive`);
+    for (const [i, region] of config.compare.regionsOfInterest.entries()) {
+      validateRect(`config.compare.regionsOfInterest[${i}]`, region);
     }
+  }
+  if (config.screens !== undefined) {
+    if (!Array.isArray(config.screens) || config.screens.length === 0) {
+      throw new Error("ui-audit: config.screens must be a non-empty array when present");
+    }
+    config.screens.forEach((screen, screenIndex) => validateScreen(screen, screenIndex));
   }
   if (config.baseline) {
     const baseline = config.baseline;

@@ -21,10 +21,13 @@ test("registers the UI audit command and model tools", () => {
   assert.deepEqual(commands, ["ui-audit"]);
   assert.deepEqual(tools.sort(), [
     "ui_audit_compare",
+    "ui_audit_flow",
+    "ui_audit_flow_latest",
     "ui_audit_latest",
+    "ui_audit_reference",
     "ui_audit_repair",
     "ui_audit_resume",
     "ui_audit_stop",
   ]);
-  assert.deepEqual(events.sort(), ["agent_end", "before_agent_start", "session_start"]);
+  assert.deepEqual(events.sort(), ["agent_end", "before_agent_start", "message_start", "session_start"]);
 });

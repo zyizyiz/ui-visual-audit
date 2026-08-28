@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadConfig } from "./config.ts";
-import type { AuditConfig, AuditReport } from "./types.ts";
+import type { AuditConfig, AuditReport, FlowReport } from "./types.ts";
 
 export function sanitizeSlug(name: string): string {
   const slug = name
@@ -60,4 +60,30 @@ export async function readLatestReport(cwd: string): Promise<AuditReport> {
     }
   }
   throw new Error(`ui-audit: no report.json found under ${runsDir}`);
+}
+
+export async function readLatestFlowReport(cwd: string): Promise<FlowReport> {
+  const config = await loadConfig(cwd);
+  const runsDir = resolve(cwd, config.artifactsDir);
+  let entries;
+  try {
+    entries = await readdir(runsDir, { withFileTypes: true });
+  } catch {
+    throw new Error(`ui-audit: no runs directory at ${runsDir}; run /ui-audit flow first`);
+  }
+
+  const dirs = entries
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name)
+    .sort();
+
+  for (let i = dirs.length - 1; i >= 0; i--) {
+    const reportPath = join(runsDir, dirs[i], "flow-report.json");
+    try {
+      return JSON.parse(await readFile(reportPath, "utf8")) as FlowReport;
+    } catch {
+      // Skip run directories without a valid flow report.
+    }
+  }
+  throw new Error(`ui-audit: no flow-report.json found under ${runsDir}`);
 }

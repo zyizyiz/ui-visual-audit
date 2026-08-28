@@ -107,3 +107,54 @@ test("reports up to one hundred largest connected difference regions", () => {
     { x: 5, y: 1, width: 1, height: 1, area: 1 },
   ]);
 });
+
+test("passes when differences fall outside regions of interest", () => {
+  const reference = pngFromPixels(2, 1, [WHITE, WHITE]);
+  const current = pngFromPixels(2, 1, [RED, WHITE]);
+  const result = comparePngs(reference, current, {
+    mode: "tolerant",
+    threshold: 0,
+    pixelThreshold: 0.1,
+    includeAA: false,
+    masks: [],
+    regionsOfInterest: [{ x: 1, y: 0, width: 1, height: 1 }],
+  });
+  assert.equal(result.diffPixels, 0);
+  assert.equal(result.comparedPixels, 1);
+  assert.equal(result.regionPixels, 1);
+  assert.equal(result.passed, true);
+});
+
+test("detects differences inside regions of interest", () => {
+  const reference = pngFromPixels(2, 1, [WHITE, WHITE]);
+  const current = pngFromPixels(2, 1, [WHITE, RED]);
+  const result = comparePngs(reference, current, {
+    mode: "tolerant",
+    threshold: 0,
+    pixelThreshold: 0.1,
+    includeAA: false,
+    masks: [],
+    regionsOfInterest: [{ x: 1, y: 0, width: 1, height: 1 }],
+  });
+  assert.equal(result.diffPixels, 1);
+  assert.equal(result.comparedPixels, 1);
+  assert.equal(result.regionPixels, 1);
+  assert.equal(result.passed, false);
+});
+
+test("applies masks inside regions of interest", () => {
+  const reference = pngFromPixels(2, 1, [WHITE, WHITE]);
+  const current = pngFromPixels(2, 1, [WHITE, RED]);
+  const result = comparePngs(reference, current, {
+    mode: "tolerant",
+    threshold: 0,
+    pixelThreshold: 0.1,
+    includeAA: false,
+    masks: [{ x: 1, y: 0, width: 1, height: 1 }],
+    regionsOfInterest: [{ x: 1, y: 0, width: 1, height: 1 }],
+  });
+  assert.equal(result.diffPixels, 0);
+  assert.equal(result.maskedPixels, 1);
+  assert.equal(result.comparedPixels, 0);
+  assert.equal(result.passed, false);
+});

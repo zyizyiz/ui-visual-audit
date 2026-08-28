@@ -75,6 +75,7 @@ test("defaults an omitted compare block to strict zero-tolerance comparison", ()
     pixelThreshold: 0,
     includeAA: true,
     masks: [],
+    regionsOfInterest: undefined,
   });
 });
 
@@ -99,5 +100,51 @@ test("accepts capture timeouts and rejects invalid timeout values", () => {
       target: { ...baseConfig().target, timeoutMs: 0 },
     }),
     /timeoutMs/,
+  );
+});
+
+test("accepts a valid screens configuration", () => {
+  assert.doesNotThrow(() =>
+    validateConfig({
+      ...baseConfig(),
+      screens: [
+        { name: "home", reference: "design/home.png", navigate: [{ type: "tap", x: 0, y: 0 }] },
+        {
+          name: "profile",
+          reference: "design/profile.png",
+          regionsOfInterest: [{ x: 0, y: 0, width: 10, height: 10 }],
+          masks: [{ x: 0, y: 0, width: 2, height: 2 }],
+        },
+      ],
+    }),
+  );
+});
+
+test("rejects malformed navigation steps", () => {
+  assert.throws(
+    () =>
+      validateConfig({
+        ...baseConfig(),
+        screens: [{ name: "home", reference: "design/home.png", navigate: [{ type: "tap" } as never] }],
+      }),
+    /navigate\[0\] tap requires finite x\/y/,
+  );
+});
+
+test("rejects malformed regions of interest", () => {
+  assert.throws(
+    () =>
+      validateConfig({
+        ...baseConfig(),
+        compare: { ...baseConfig().compare, regionsOfInterest: [{ x: 0, y: 0, width: 0, height: 10 }] },
+      }),
+    /regionsOfInterest\[0\] width\/height must be positive/,
+  );
+});
+
+test("rejects a screens array that is empty", () => {
+  assert.throws(
+    () => validateConfig({ ...baseConfig(), screens: [] }),
+    /non-empty array/,
   );
 });

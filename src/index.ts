@@ -1,15 +1,16 @@
 import { access } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { readLatestReport } from "./artifacts.ts";
+import { readLatestFlowReport, readLatestReport } from "./artifacts.ts";
 import { buildAdapterCommand, createRealExec } from "./capture.ts";
 import { loadConfig, resolveArtifactsDir, resolveReferencePath } from "./config.ts";
 import { beginQueuedRepairPrompt, pauseInterruptedRepair, resumeAutoRepair, settleAutoRepair, startAutoRepair, stopAutoRepair, type RepairTransition } from "./repair.ts";
-import { captureCurrent, runAudit } from "./runner.ts";
+import { importReference, importReferenceBuffer } from "./reference.ts";
+import { captureCurrent, runAudit, runFlow } from "./runner.ts";
 import { configFingerprint, readManualFixState, writeManualFixState } from "./state.ts";
-import type { AuditReport } from "./types.ts";
-import { reportSummary } from "./cli.ts";
+import type { AuditReport, FlowReport } from "./types.ts";
+import { flowSummary, reportSummary } from "./cli.ts";
 
 function reportPath(report: AuditReport): string {
   return join(dirname(report.referencePath), "report.json");
@@ -54,6 +55,7 @@ function transitionMessage(transition: RepairTransition): string {
 
 export default function (pi: ExtensionAPI) {
   const exec = createRealExec();
+  const attachedReferences = new Map<string, Buffer>();
   let settling = false;
 
   async function queueAutomaticPrompt(transition: RepairTransition): Promise<void> {
@@ -63,6 +65,15 @@ export default function (pi: ExtensionAPI) {
       { deliverAs: "followUp" },
     );
   }
+
+  pi.on("message_start", async (event, ctx) => {
+    if (event.message.role !== "user" || !Array.isArray(event.message.content)) return;
+    const image = event.message.content.find(
+      (content): content is { type: "image"; data: string; mimeType: string } =>
+        content.type === "image" && content.mimeType === "image/png",
+    );
+    if (image) attachedReferences.set(resolve(ctx.cwd), Buffer.from(image.data, "base64"));
+  });
 
   pi.on("agent_end", async (_event, ctx) => {
     if (settling) return;
@@ -86,10 +97,15 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("before_agent_start", async (_event, ctx) => {
     const state = await beginQueuedRepairPrompt(ctx.cwd);
-    if (!state) return;
-    return {
-      systemPrompt: `${ctx.getSystemPrompt()}\n\nUI Audit status: ${state.status}; iteration ${state.iteration}/${state.maxIterations}; latest report ${state.lastReportPath ?? "none"}.`,
-    };
+    const additions: string[] = [];
+    if (state) {
+      additions.push(`UI Audit status: ${state.status}; iteration ${state.iteration}/${state.maxIterations}; latest report ${state.lastReportPath ?? "none"}.`);
+    }
+    if (attachedReferences.has(resolve(ctx.cwd))) {
+      additions.push("UI Audit: a user-attached PNG is available as a design reference. When asked to use the attached Figma export, call ui_audit_reference before comparing.");
+    }
+    if (additions.length === 0) return;
+    return { systemPrompt: `${ctx.getSystemPrompt()}\n\n${additions.join("\n")}` };
   });
 
   pi.registerTool({
@@ -107,6 +123,36 @@ export default function (pi: ExtensionAPI) {
       try {
         const report = await runAudit(ctx.cwd, exec, signal);
         return { content: [{ type: "text", text: formatSummary(report) }], details: { report } };
+      } catch (err) {
+        const message = `ui-audit: ${(err as Error).message}`;
+        return { content: [{ type: "text", text: message }], details: { error: (err as Error).message } };
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "ui_audit_reference",
+    label: "UI Audit Reference",
+    description: "Save a supplied Figma-exported PNG as the project reference. If pngBase64 is omitted, consume the latest PNG image attached by the user in this session. The image must match the pinned baseline viewport when configured. Pass screen to update or create that walkthrough screen.",
+    parameters: Type.Object({
+      pngBase64: Type.Optional(Type.String()),
+      screen: Type.Optional(Type.String()),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      try {
+        const cwdKey = resolve(ctx.cwd);
+        const image = params.pngBase64
+          ? Buffer.from(params.pngBase64, "base64")
+          : attachedReferences.get(cwdKey);
+        if (!image) {
+          throw new Error("no PNG attachment found; attach a Figma PNG or pass pngBase64");
+        }
+        const result = await importReferenceBuffer(ctx.cwd, image, params.screen);
+        attachedReferences.delete(cwdKey);
+        return {
+          content: [{ type: "text", text: `Imported reference: ${result.referencePath}` }],
+          details: { result },
+        };
       } catch (err) {
         const message = `ui-audit: ${(err as Error).message}`;
         return { content: [{ type: "text", text: message }], details: { error: (err as Error).message } };
@@ -150,6 +196,37 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerTool({
+    name: "ui_audit_flow",
+    label: "UI Audit Flow",
+    description: "Capture and pixel-compare every configured screen in order, navigating between screens, and always write a top-level flow report. Pass an optional screen name to run only that screen.",
+    parameters: Type.Object({ screen: Type.Optional(Type.String()) }),
+    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+      try {
+        const flow = await runFlow(ctx.cwd, exec, signal, params.screen);
+        return { content: [{ type: "text", text: flowSummary(flow) }], details: { flow } };
+      } catch (err) {
+        const message = `ui-audit: ${(err as Error).message}`;
+        return { content: [{ type: "text", text: message }], details: { error: (err as Error).message } };
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "ui_audit_flow_latest",
+    label: "UI Audit Flow Latest",
+    description: "Load the latest flow report without capturing or navigating again.",
+    parameters: Type.Object({}),
+    async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+      try {
+        const flow = await readLatestFlowReport(ctx.cwd);
+        return { content: [{ type: "text", text: flowSummary(flow) }], details: { flow } };
+      } catch (err) {
+        const message = `ui-audit: ${(err as Error).message}`;
+        return { content: [{ type: "text", text: message }], details: { error: (err as Error).message } };
+      }
+    },
+  });
+  pi.registerTool({
     name: "ui_audit_repair",
     label: "UI Audit Repair",
     description: "Explicitly start the bounded automatic UI repair loop. It captures, compares, then asks the agent for one edit batch per iteration.",
@@ -174,25 +251,28 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand("ui-audit", {
-    description: "UI visual audit: setup, capture, compare, report, fix, resume, stop",
+    description: "UI visual audit: setup, reference, capture, compare, flow, report, fix, resume, stop",
     async handler(args, ctx) {
-      const [sub, option] = args.trim().split(/\s+/).filter(Boolean);
+      const [sub, option, ...rest] = args.trim().split(/\s+/).filter(Boolean);
       const cwd = ctx.cwd;
       const notify = (text: string, level: "info" | "warning" | "error" = "info") => ctx.ui.notify(text, level);
 
       try {
         switch (sub) {
-          case undefined:
           case "help":
             notify([
-              "/ui-audit setup       - validate config, reference, and capture command",
-              "/ui-audit capture     - capture the target",
-              "/ui-audit compare     - capture and compare",
-              "/ui-audit report      - show latest report",
-              "/ui-audit fix         - queue one repair prompt",
-              "/ui-audit fix --auto  - start bounded automatic repair",
-              "/ui-audit resume      - resume a paused automatic repair",
-              "/ui-audit stop        - pause automatic repair",
+              "/ui-audit setup         - validate config, reference, and capture command",
+              "/ui-audit reference     - import a Figma PNG with --source PATH [--screen NAME]",
+              "/ui-audit capture       - capture the target",
+              "/ui-audit compare       - capture and compare",
+              "/ui-audit flow          - walk through and compare all screens",
+              "/ui-audit flow --screen - run one configured screen",
+              "/ui-audit report        - show latest report",
+              "/ui-audit flow-report   - show latest flow report",
+              "/ui-audit fix           - queue one repair prompt",
+              "/ui-audit fix --auto    - start bounded automatic repair",
+              "/ui-audit resume        - resume a paused automatic repair",
+              "/ui-audit stop          - pause automatic repair",
             ].join("\n"));
             return;
 
@@ -216,6 +296,20 @@ export default function (pi: ExtensionAPI) {
             return;
           }
 
+          case "reference": {
+            const sourceIndex = option === "--source" ? 0 : rest.indexOf("--source") + 1;
+            const source = option === "--source" ? rest[0] : sourceIndex > 0 ? rest[sourceIndex] : undefined;
+            const screenIndex = rest.indexOf("--screen");
+            const screen = screenIndex >= 0 ? rest[screenIndex + 1] : undefined;
+            if (!source) {
+              notify("Usage: /ui-audit reference --source path/to/figma-export.png [--screen NAME]", "error");
+              return;
+            }
+            const result = await importReference(cwd, source, screen);
+            notify(`Imported reference: ${result.referencePath}`);
+            return;
+          }
+
           case "capture":
             notify(`Captured: ${(await captureCurrent(cwd, exec)).currentPath}`);
             return;
@@ -225,6 +319,17 @@ export default function (pi: ExtensionAPI) {
             notify(formatSummary(report), report.passed ? "info" : "warning");
             return;
           }
+
+          case "flow": {
+            const screen = option === "--screen" ? rest[0] : undefined;
+            const flow = await runFlow(cwd, exec, undefined, screen);
+            notify(flowSummary(flow), flow.passed ? "info" : "warning");
+            return;
+          }
+
+          case "flow-report":
+            notify(flowSummary(await readLatestFlowReport(cwd)));
+            return;
 
           case "report":
             notify(formatSummary(await readLatestReport(cwd)));

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,4 +86,43 @@ test("CLI help and status have machine-readable output", async () => {
   const status = output();
   assert.equal(await runCli(["status", "--json"], status.io, cwd), CLI_EXIT.ok);
   assert.equal(JSON.parse(status.stdout[0]).state, null);
+});
+
+test("CLI flow runs from the configured project cwd", async () => {
+  const cwd = await project();
+  await writeFile(join(cwd, "design", "second.png"), png());
+  await writeFile(join(cwd, "ui-audit.config.json"), JSON.stringify({
+    reference: "design/reference.png",
+    target: {
+      name: "fixture",
+      adapter: "generic",
+      command: process.execPath,
+      args: [fixture],
+    },
+    compare: { mode: "strict", threshold: 0, pixelThreshold: 0, includeAA: true, masks: [] },
+    screens: [
+      { name: "home", reference: "design/reference.png" },
+      { name: "second", reference: "design/second.png", navigate: [{ type: "command", command: process.execPath, args: ["-e", "process.exit(0)"] }] },
+    ],
+    artifactsDir: ".ui-audit/runs",
+    maxIterations: 3,
+  }));
+  const result = output();
+  assert.equal(await runCli(["flow", "--json"], result.io, cwd), CLI_EXIT.ok);
+  const flow = JSON.parse(result.stdout[0]);
+  assert.equal(flow.passed, true);
+  assert.equal(flow.screens.length, 2);
+});
+
+test("CLI reference imports a PNG and binds it to a screen", async () => {
+  const cwd = await project();
+  const source = join(cwd, "figma-export.png");
+  await writeFile(source, png());
+  const result = output();
+  assert.equal(await runCli(["reference", "--source", "figma-export.png", "--screen", "profile", "--json"], result.io, cwd), CLI_EXIT.ok);
+  const imported = JSON.parse(result.stdout[0]);
+  assert.equal(imported.screen, "profile");
+  const config = JSON.parse(await readFile(join(cwd, "ui-audit.config.json"), "utf8"));
+  assert.equal(config.screens[0].name, "profile");
+  assert.equal(config.screens[0].reference, imported.reference);
 });

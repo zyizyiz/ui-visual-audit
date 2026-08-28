@@ -37,7 +37,8 @@ Build a Pi extension that compares a fixed-device screenshot of the running UI w
 ### Out of scope for the first implementation
 
 - Direct Figma API access or automatic export from a Figma URL.
-- Real-device installation, app launch, login, navigation, or test-data setup.
+- Real-device installation, app launch, login, or test-data setup. Navigation
+  between configured screens is supported through device input/command steps.
 - iOS capture without an installed command-line adapter.
 - Perceptual similarity, OCR, semantic layout inference, or automatic CSS mutation.
 - Claiming universal "perfect" rendering across operating systems, fonts, GPU drivers, and device pixel ratios.

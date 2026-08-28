@@ -27,6 +27,27 @@ and compares again. If it pauses because the target is unavailable or the
 dimensions are wrong, fix the environment first, then call `ui_audit_resume`.
 Call `ui_audit_stop` when the loop should halt.
 
+## Walkthrough flows
+
+When `ui-audit.config.json` defines `screens`, run `uiva flow --json` (or the
+`ui_audit_flow` tool) to walk through every screen, navigate with the
+configured steps, and compare each against its own reference.
+`uiva flow --screen NAME` runs one screen; `uiva flow-report` (or
+`ui_audit_flow_latest`) reads the latest flow result without recapturing. Read
+each screen's `diff.png`, `overlay.png`, and `report.json`, make one coherent
+edit batch, then rerun the flow. `regionsOfInterest` scopes a screen to
+specific rectangles; differences outside them are ignored by design, not
+masked.
+## Design reference attachments
+
+When the user supplies a Figma-exported PNG in the conversation, use the local
+attachment path with `uiva reference --source PATH --screen NAME --json`, or
+call `ui_audit_reference` with the PNG as base64. Omit the screen name for the
+single-screen reference. The importer validates PNG dimensions, saves a
+content-addressed reference under `design/ui-audit/`, and updates the project
+config. Only after import, run `ui_audit_flow` or `ui_audit_compare`; read the
+reference, current, overlay, diff, and report artifacts before editing.
+
 ## Failure Handling
 
 - A dimension mismatch is not a styling difference. Correct the device,

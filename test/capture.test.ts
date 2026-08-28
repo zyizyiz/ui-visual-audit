@@ -4,7 +4,7 @@ import { access, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { PNG } from "pngjs";
 import UTIF from "utif";
-import { buildAdapterCommand, captureTarget, tiffToPng } from "../src/capture.ts";
+import { buildAdapterCommand, buildNavigationCommand, captureTarget, runNavigation, tiffToPng } from "../src/capture.ts";
 
 function pngBytes(): Buffer {
   const image = new PNG({ width: 1, height: 1 });
@@ -36,6 +36,21 @@ test("builds a generic command from config", () => {
     }),
     { command: "capture", args: ["--device", "one"] },
   );
+});
+
+test("passes the project cwd to generic capture commands", async () => {
+  let capturedCwd = "";
+  const output = await captureTarget(
+    { name: "generic", adapter: "generic", command: "capture" },
+    async (_command, _args, _signal, _timeoutMs, cwd) => {
+      capturedCwd = cwd ?? "";
+      return { stdout: Buffer.from("png-bytes"), stderr: "", code: 0 };
+    },
+    undefined,
+    "/tmp/project",
+  );
+  assert.deepEqual(output, Buffer.from("png-bytes"));
+  assert.equal(capturedCwd, "/tmp/project");
 });
 
 test("captures stdout through argv without shell interpolation", async () => {
@@ -101,4 +116,64 @@ test("rejects an iOS capture that writes no image file", async () => {
     ),
     /no PNG or TIFF file/,
   );
+});
+
+test("builds a tap navigation command for android", () => {
+  assert.deepEqual(
+    buildNavigationCommand(
+      { name: "x", adapter: "android-adb", deviceId: "emulator-5554" },
+      { type: "tap", x: 100, y: 200 },
+    ),
+    { command: "adb", args: ["-s", "emulator-5554", "shell", "input", "tap", "100", "200"] },
+  );
+});
+
+test("builds a swipe navigation command with duration", () => {
+  assert.deepEqual(
+    buildNavigationCommand(
+      { name: "x", adapter: "android-adb" },
+      { type: "swipe", x1: 0, y1: 0, x2: 100, y2: 200, durationMs: 300 },
+    ),
+    { command: "adb", args: ["shell", "input", "swipe", "0", "0", "100", "200", "300"] },
+  );
+});
+
+test("maps named keys to android keycodes", () => {
+  assert.deepEqual(
+    buildNavigationCommand({ name: "x", adapter: "android-adb" }, { type: "key", key: "back" }),
+    { command: "adb", args: ["shell", "input", "keyevent", "4"] },
+  );
+});
+
+test("passes command navigation steps through unchanged", () => {
+  assert.deepEqual(
+    buildNavigationCommand({ name: "x", adapter: "ios-idevice" }, { type: "command", command: "echo", args: ["hi"] }),
+    { command: "echo", args: ["hi"] },
+  );
+});
+
+test("rejects structured navigation for non-android adapters", () => {
+  assert.throws(
+    () => buildNavigationCommand({ name: "x", adapter: "ios-idevice" }, { type: "tap", x: 0, y: 0 }),
+    /require the android-adb adapter/,
+  );
+});
+
+test("runs navigation steps in order and rejects non-zero exits", async () => {
+  const calls: string[] = [];
+  await assert.rejects(
+    runNavigation(
+      { name: "x", adapter: "android-adb" },
+      [
+        { type: "tap", x: 1, y: 2 },
+        { type: "key", key: "home" },
+      ],
+      async (_command, args) => {
+        calls.push(args.join(" "));
+        return { stdout: Buffer.alloc(0), stderr: "boom", code: 1 };
+      },
+    ),
+    /exited 1/,
+  );
+  assert.deepEqual(calls, ["shell input tap 1 2"]);
 });

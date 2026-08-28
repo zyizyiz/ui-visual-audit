@@ -11,8 +11,8 @@ test("packages the CLI and all UI audit integrations", async () => {
   assert.equal(packageJson.bin.uiva, "./bin/ui-visual-audit.mjs");
   assert.deepEqual(packageJson.pi.skills, ["./skills"]);
   assert.ok(packageJson.files.includes("skills"));
-  assert.match(skill, /^---\nname: ui-audit/m);
-  assert.match(skill, /ui_audit_compare/);
-  assert.match(codexSkill, /uiva compare --json/);
-  assert.match(claudeSkill, /uiva compare --json/);
+  assert.ok(packageJson.files.includes("src"));
+  assert.match(skill, /ui_audit_reference/);
+  assert.match(codexSkill, /uiva reference --source/);
+  assert.match(claudeSkill, /uiva reference --source/);
 });

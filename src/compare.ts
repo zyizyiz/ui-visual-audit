@@ -1,6 +1,6 @@
 import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
-import type { Bounds, CompareConfig, DifferenceRegion } from "./types.ts";
+import type { Bounds, CompareConfig, DifferenceRegion, RegionOfInterest } from "./types.ts";
 
 export class DimensionMismatchError extends Error {
   readonly reference: { width: number; height: number };
@@ -24,11 +24,13 @@ export interface CompareResult {
   mode: CompareConfig["mode"];
   diffPixels: number;
   comparedPixels: number;
+  regionPixels: number;
   maskedPixels: number;
   maskCoverage: number;
   diffRatio: number;
   differingBounds: Bounds | null;
   regions: DifferenceRegion[];
+  regionsOfInterest: RegionOfInterest[];
   dimensions: { width: number; height: number };
   overlayPng: Buffer;
   diffPng: Buffer;
@@ -60,7 +62,23 @@ export function comparePngs(
 
   const { width, height } = ref;
   const pixelCount = width * height;
+  const rois = options.regionsOfInterest ?? [];
 
+  // `inScope` marks pixels that count toward the score. When regions of
+  // interest are configured, only those pixels are in scope; otherwise the
+  // whole screenshot is in scope.
+  const inScope = new Uint8Array(pixelCount);
+  if (rois.length > 0) {
+    for (const region of rois) {
+      fillRect(inScope, region, width, height, 1);
+    }
+  } else {
+    inScope.fill(1);
+  }
+
+  const regionPixels = countPixels(inScope);
+
+  // Masks are explicit exceptions inside the compared area.
   const masked = new Uint8Array(pixelCount);
   for (const m of options.masks) {
     const x0 = Math.max(0, Math.floor(m.x));
@@ -69,14 +87,17 @@ export function comparePngs(
     const y1 = Math.min(height, Math.ceil(m.y + m.height));
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
-        masked[y * width + x] = 1;
+        const index = y * width + x;
+        if (inScope[index]) {
+          masked[index] = 1;
+          inScope[index] = 0;
+        }
       }
     }
   }
 
-  let maskedPixels = 0;
-  for (const v of masked) maskedPixels += v;
-  const comparedPixels = pixelCount - maskedPixels;
+  const maskedPixels = countPixels(masked);
+  const comparedPixels = regionPixels - maskedPixels;
 
   const diffBuffer = new Uint8Array(pixelCount * 4);
   pixelmatch(ref.data, cur.data, diffBuffer, width, height, {
@@ -85,9 +106,10 @@ export function comparePngs(
     diffMask: true,
   });
 
-  // Masked pixels must not appear as differences in the diff heatmap.
+  // Out-of-scope pixels (outside regions of interest or masked) must not
+  // appear as differences in the diff heatmap.
   for (let i = 0; i < pixelCount; i++) {
-    if (masked[i]) {
+    if (!inScope[i]) {
       diffBuffer[i * 4] = 0;
       diffBuffer[i * 4 + 1] = 0;
       diffBuffer[i * 4 + 2] = 0;
@@ -102,7 +124,7 @@ export function comparePngs(
   let maxY = -1;
   const differing = new Uint8Array(pixelCount);
   for (let i = 0; i < pixelCount; i++) {
-    if (masked[i]) continue;
+    if (!inScope[i]) continue;
     if (diffBuffer[i * 4 + 3] !== 0) {
       diffPixels++;
       differing[i] = 1;
@@ -126,15 +148,41 @@ export function comparePngs(
     mode,
     diffPixels,
     comparedPixels,
+    regionPixels,
     maskedPixels,
-    maskCoverage: pixelCount > 0 ? maskedPixels / pixelCount : 0,
+    maskCoverage: regionPixels > 0 ? maskedPixels / regionPixels : 0,
     diffRatio,
     differingBounds,
     regions: findRegions(differing, width, height),
+    regionsOfInterest: rois,
     dimensions: { width, height },
     overlayPng: createOverlay(ref, cur),
     diffPng: createDiffPng(diffBuffer, width, height),
   };
+}
+
+function fillRect(
+  target: Uint8Array,
+  rect: RegionOfInterest,
+  width: number,
+  height: number,
+  value: number,
+): void {
+  const x0 = Math.max(0, Math.floor(rect.x));
+  const y0 = Math.max(0, Math.floor(rect.y));
+  const x1 = Math.min(width, Math.ceil(rect.x + rect.width));
+  const y1 = Math.min(height, Math.ceil(rect.y + rect.height));
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      target[y * width + x] = value;
+    }
+  }
+}
+
+function countPixels(values: Uint8Array): number {
+  let count = 0;
+  for (const value of values) count += value;
+  return count;
 }
 
 function findRegions(differing: Uint8Array, width: number, height: number): DifferenceRegion[] {
