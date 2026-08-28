@@ -162,6 +162,12 @@ failures.
 - Claude Code uses `.claude/skills/ui-audit/SKILL.md`.
 - Both run the shared CLI, inspect its artifacts, edit with their normal tools,
   and verify again until exit code `0` or `maxIterations` is reached.
+- When a user supplies a Figma or Lanhu URL, the Agent calls the matching MCP
+  instead of treating the URL as a PNG: Figma uses `figma/get_figma_data` and
+  `figma/download_figma_images`; Lanhu uses `lanhu_get_designs`, then
+  `lanhu_get_ai_analyze_design_result` and, when needed, `lanhu_get_design_slices`.
+  The selected screen and assets are saved locally before `uiva reference` and
+  pixel comparison. Unsupported or ambiguous URLs fail without guessing.
 
 ### Pi Extension
 

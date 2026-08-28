@@ -9,6 +9,7 @@ import { beginQueuedRepairPrompt, pauseInterruptedRepair, resumeAutoRepair, sett
 import { importReference, importReferenceBuffer } from "./reference.ts";
 import { captureCurrent, runAudit, runFlow } from "./runner.ts";
 import { configFingerprint, readManualFixState, writeManualFixState } from "./state.ts";
+import { designMcpGuidance, findDesignUrls, type DesignSource } from "./design-source.ts";
 import type { AuditReport, FlowReport } from "./types.ts";
 import { flowSummary, reportSummary } from "./cli.ts";
 
@@ -56,6 +57,7 @@ function transitionMessage(transition: RepairTransition): string {
 export default function (pi: ExtensionAPI) {
   const exec = createRealExec();
   const attachedReferences = new Map<string, Buffer>();
+  const attachedDesignSources = new Map<string, DesignSource[]>();
   let settling = false;
 
   async function queueAutomaticPrompt(transition: RepairTransition): Promise<void> {
@@ -68,11 +70,19 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("message_start", async (event, ctx) => {
     if (event.message.role !== "user" || !Array.isArray(event.message.content)) return;
-    const image = event.message.content.find(
+    const images = event.message.content.filter(
       (content): content is { type: "image"; data: string; mimeType: string } =>
         content.type === "image" && content.mimeType === "image/png",
     );
-    if (image) attachedReferences.set(resolve(ctx.cwd), Buffer.from(image.data, "base64"));
+    const image = images[images.length - 1];
+    const cwdKey = resolve(ctx.cwd);
+    if (image) attachedReferences.set(cwdKey, Buffer.from(image.data, "base64"));
+    const text = event.message.content
+      .filter((content): content is { type: "text"; text: string } => content.type === "text")
+      .map((content) => content.text)
+      .join("\n");
+    const sources = findDesignUrls(text);
+    if (sources.length > 0) attachedDesignSources.set(cwdKey, sources);
   });
 
   pi.on("agent_end", async (_event, ctx) => {
@@ -101,8 +111,14 @@ export default function (pi: ExtensionAPI) {
     if (state) {
       additions.push(`UI Audit status: ${state.status}; iteration ${state.iteration}/${state.maxIterations}; latest report ${state.lastReportPath ?? "none"}.`);
     }
-    if (attachedReferences.has(resolve(ctx.cwd))) {
-      additions.push("UI Audit: a user-attached PNG is available as a design reference. When asked to use the attached Figma export, call ui_audit_reference before comparing.");
+    const cwdKey = resolve(ctx.cwd);
+    if (attachedReferences.has(cwdKey)) {
+      additions.push("UI Audit: a user-attached PNG is available as a design reference. Call ui_audit_reference before comparing.");
+    }
+    const designSources = attachedDesignSources.get(cwdKey);
+    if (designSources) {
+      additions.push(...designSources.map(designMcpGuidance));
+      additions.push("Do not edit application source until MCP design data, the screen image, and assets are saved locally and reference dimensions match the configured baseline.");
     }
     if (additions.length === 0) return;
     return { systemPrompt: `${ctx.getSystemPrompt()}\n\n${additions.join("\n")}` };
